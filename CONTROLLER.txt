@@ -1,0 +1,86 @@
+KILL SWITCH
+How to play
+
+Open dist/KillSwitch.html in Chrome or Safari.
+The city stays quiet until you wake the sound: press A, click, or tap the opening prompt.
+If a controller press starts the game and you still hear nothing, click or tap the screen once. Some browsers only unlock audio from a click or tap.
+
+The run is one city, area by area. Clear the machines, walk through the gate, spend salvage on Pip, and keep going until you reach the Heart. Beat SYNOD, then step into the ring to throw the kill switch. That unlocks Endless on this machine. Scores stay in local storage.
+
+XBOX CONTROLLER
+Works with the standard Gamepad mapping (Xbox 360-style and most modern pads).
+
+Left stick          Move
+Right stick         Aim, and fire while the stick is pushed
+RT                  Also fires
+LB                  Pip protocol (the drone's special)
+Start               Pause. On a second controller, Start drops that player in
+A                   Confirm, choose, drop in on the squad screen
+B                   Back
+D-pad or left stick Move through menus
+Menu buttons        A activates the highlighted item
+
+If the sticks feel swapped or dead, open Settings.
+Stick layout has Standard, Alt A, Alt B, and Alt C.
+Face buttons can switch from Standard to Alt.
+Calibrate sticks asks you to push each stick right, then up, and saves that pad's axes.
+
+A second player can join from the squad screen or at any time during play. Press Start on the other controller, pick a different squadmate, and they get their own Pip. The camera keeps both of you on screen. Stand next to a downed partner to pick them up.
+
+KEYBOARD AND TRACKPAD (MAC)
+WASD or arrow keys  Move
+Pointer             Aim
+Click, or hold F    Fire
+Space               Pip protocol
+Esc                 Pause
+Enter               Confirm
+Backspace           Back
+Arrow keys          Move through menus when you are not in the fight
+
+IPAD TOUCH
+Touch controls appear on a touch screen. You can force them on or off in Settings.
+
+Left stick          Move
+Right stick         Aim and fire while you push it
+PIP                 Drone protocol
+II                  Pause
+
+Menus are buttons. Tap them.
+
+SETTINGS
+Music, effects, and voice volume
+Rumble on or off
+Screen shake on or off
+Graphics: Low, Med, or High. The game may ease detail on its own if frames slip, until you pick a level yourself.
+Touch controls: Auto, On, or Off
+
+DIFFICULTY
+Easy is very forgiving: more health, softer hits, aim help, louder tells from Pip, and one pickup if you would have gone down.
+Normal is the fight as built.
+Hard is faster machines, thinner armor, and no aim help.
+
+SQUAD
+Mara Quill     Rifle. Fast and straight.
+Bram Holt      Shotgun. Close, wide, and heavy.
+Ivo Ren        Rail. Hold aim to charge a piercing line.
+Nessa Dray     Launcher. Lobs a blast. Dots show where it will land.
+
+PIP
+The drone orbits you and shoots. Protocol is one button. It always overcharges Pip for a few seconds. Salvage from wrecked machines adds more, between areas:
+
+Rapid Coil     Pip shoots faster
+Aegis Shell    A shield bubble soaks hits, then rebuilds
+EMP Burst      Protocol stuns nearby machines
+Override       Protocol turns a nearby machine to your side
+Field Repair   Protocol heals, and a slow patch runs between fights
+
+WHAT THE MACHINES TELEGRAPH
+Sentry         Red sight line, then a burst
+Skimmer        Fast hunter. It dashes, then shoots
+Ram            Headlights flare, then it charges in a straight line
+Courier        Blinks, then runs in and pops
+Watcher        Yellow cone. Stay out or break the camera before it calls hunters
+Lamp           Flickers, then fires down the line
+Hauler         Armored bus. The glowing rear engine is the weak plate
+Breaker rig    Orange circles and arcs. Leave them
+SYNOD          The lock on the switch. Rings, a bright beam, and a spreading shock
