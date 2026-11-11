@@ -303,6 +303,33 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin: 12px 0; color: var(--dim); }
 .stats b { color: var(--ink); font-weight: 600; }
 .pip-note { color: var(--cyan); letter-spacing: 0.16em; font-size: 12px; text-transform: uppercase; }
+#pad-live {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  top: calc(8px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  width: min(640px, 94vw);
+  pointer-events: none;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: #f3efe4;
+  text-shadow: 0 1px 2px #000;
+}
+#pad-live-main {
+  display: inline-block;
+  padding: 4px 10px;
+  background: rgba(6, 8, 12, 0.82);
+  border: 1px solid rgba(255, 176, 58, 0.45);
+}
+#pad-live-btns, #pad-live-err {
+  margin-top: 3px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #d7d1c4;
+}
+#pad-live-err { color: #ff8d98; }
 #pad-toast {
   position: absolute;
   z-index: 8;
@@ -401,7 +428,7 @@ body.touch-on #btn-pause { display: none; }
 }
 </style>
 </head>
-<body data-screen="boot">
+<body data-screen="boot" tabindex="-1">
 <div id="app">
   <canvas id="view"></canvas>
   <div id="vignette"></div>
@@ -443,6 +470,11 @@ body.touch-on #btn-pause { display: none; }
   <div id="subs" hidden aria-live="polite"><span id="sub-who"></span><span id="sub-text"></span></div>
   <div id="banner" hidden><div id="banner-title"></div><small id="banner-sub"></small></div>
   <div id="pad-toast" hidden></div>
+  <div id="pad-live">
+    <div id="pad-live-main">Controller: none detected — press a button</div>
+    <div id="pad-live-btns">buttons: none</div>
+    <div id="pad-live-err" hidden></div>
+  </div>
   <div id="touch" hidden>
     <div id="stick-l" class="stick"><div class="knob"></div></div>
     <div id="stick-r" class="stick"><div class="knob"></div></div>
@@ -1535,18 +1567,35 @@ body.touch-on #btn-pause { display: none; }
   var announcedKey = "";
 
   function buttonAt(pad, idx) {
-    var buttons = pad && pad.buttons;
     var b = null;
-    if (buttons) {
-      b = buttons[idx];
-      if (!b && typeof buttons.item === "function") {
-        try { b = buttons.item(idx); } catch (e) {}
+    try {
+      var buttons = pad && pad.buttons;
+      if (buttons) {
+        b = buttons[idx];
+        if ((b == null || b === false) && typeof buttons.item === "function") {
+          try { b = buttons.item(idx); } catch (e) {}
+        }
       }
+    } catch (e) {
+      KS.input.pollError = "button read: " + ((e && e.message) ? e.message : e);
+      return { pressed: false, value: 0 };
     }
-    if (!b) return { pressed: false, value: 0 };
-    var value = typeof b.value === "number" ? b.value : (b.pressed ? 1 : 0);
+    if (typeof b === "number") return { pressed: b >= 0.5, value: b };
+    if (typeof b === "string" && b !== "" && !isNaN(+b)) {
+      var ns = +b;
+      return { pressed: ns >= 0.5, value: ns };
+    }
+    if (b == null || b === false) return { pressed: false, value: 0 };
+    var value = 0;
+    try {
+      if (typeof b.value === "number") value = b.value;
+      else if (typeof b.value === "string" && !isNaN(+b.value)) value = +b.value;
+      else if (b.pressed) value = 1;
+    } catch (e2) {}
     if (isNaN(value)) value = 0;
-    return { pressed: !!b.pressed || value >= 0.5, value: value };
+    var pressed = false;
+    try { pressed = !!b.pressed; } catch (e3) {}
+    return { pressed: pressed || value >= 0.5, value: value };
   }
 
   function btnPressed(pad, idx) {
@@ -1574,37 +1623,93 @@ body.touch-on #btn-pause { display: none; }
     return KS.btnMap();
   }
 
-  function readStick(pad) {
-    var map = axesFor(pad);
-    var axes = pad.axes || [];
-    function ax(i, s) {
-      var v = axes[i];
-      if (typeof v !== "number" || isNaN(v)) v = 0;
-      return KS.clamp(v, -1, 1) * (s || 1);
-    }
-    var left = deadzone(ax(map.lx, map.lxS), ax(map.ly, map.lyS), 0.18);
-    var right = deadzone(ax(map.rx, map.rxS), ax(map.ry, map.ryS), 0.22);
-    return { left: left, right: right, map: map };
+  function axisNumber(axes, i) {
+    var v = 0;
+    try { v = axes[i]; } catch (e) { return 0; }
+    if (typeof v === "string") v = +v;
+    if (typeof v !== "number" || isNaN(v)) return 0;
+    if (v > 1) v = 1;
+    if (v < -1) v = -1;
+    return v;
   }
 
-  function trigger(pad) {
+  function bestExtraStick(vals, skip) {
+    var pairs = [[2, 5], [3, 4], [4, 5], [5, 6], [2, 4], [3, 5], [6, 7], [4, 6]];
+    var best = null;
+    var bestM = 0.35;
+    for (var p = 0; p < pairs.length; p++) {
+      var i = pairs[p][0];
+      var j = pairs[p][1];
+      if (skip[i] || skip[j]) continue;
+      if (i >= vals.length || j >= vals.length) continue;
+      var x = vals[i];
+      var y = vals[j];
+      if (x <= -0.85) x = 0;
+      if (y <= -0.85) y = 0;
+      var st = deadzone(x, y, 0.2);
+      if (st.m > bestM) { best = st; bestM = st.m; }
+    }
+    return best;
+  }
+
+  function readStick(pad) {
+    var map = axesFor(pad);
+    var axes = [];
+    try { axes = pad.axes || []; } catch (e) { axes = []; }
+    var vals = [];
+    var n = 0;
+    try { n = axes.length || 0; } catch (e2) { n = 0; }
+    if (n < 4) n = 4;
+    if (n > 16) n = 16;
+    for (var i = 0; i < n; i++) vals.push(axisNumber(axes, i));
+    function ax(i, s) {
+      var v = vals[i] || 0;
+      if (map === STD_AX && i >= 2 && v <= -0.85) v = 0;
+      return KS.clamp(v, -1, 1) * (s || 1);
+    }
+    var left = deadzone(ax(map.lx, map.lxS), ax(map.ly, map.lyS), 0.16);
+    var right = deadzone(ax(map.rx, map.rxS), ax(map.ry, map.ryS), 0.2);
+    if (map === STD_AX && right.m < 0.25) {
+      var skip = {};
+      skip[map.lx] = 1;
+      skip[map.ly] = 1;
+      skip[map.rx] = 1;
+      skip[map.ry] = 1;
+      var extra = bestExtraStick(vals, skip);
+      if (extra) right = extra;
+    }
+    return { left: left, right: right, map: map, vals: vals };
+  }
+
+  function trigger(pad, vals) {
     var bm = faceFor(pad);
-    return buttonAt(pad, bm.RT).value >= 0.55;
+    if (buttonAt(pad, bm.RT).value >= 0.5) return true;
+    if (!vals) return false;
+    for (var i = 4; i < vals.length; i++) {
+      if (vals[i] > 0.55) return true;
+    }
+    return false;
   }
 
   function listPads() {
     var list = [];
     var raw = null;
     try {
-      if (navigator.getGamepads) raw = navigator.getGamepads();
+      if (typeof navigator.getGamepads === "function") raw = navigator.getGamepads();
     } catch (e) {
-      raw = null;
+      KS.input.apiError = (e && e.message) ? String(e.message) : String(e);
+      return list;
     }
     if (!raw) return list;
-    for (var i = 0; i < raw.length; i++) {
-      var p = raw[i];
-      if (!p || p.connected === false) continue;
-      list.push(p);
+    var n = 4;
+    try {
+      if (typeof raw.length === "number" && raw.length > n) n = raw.length;
+    } catch (e2) {}
+    if (n > 8) n = 8;
+    for (var i = 0; i < n; i++) {
+      var p = null;
+      try { p = raw[i]; } catch (e3) { p = null; }
+      if (p) list.push(p);
     }
     return list;
   }
@@ -1629,34 +1734,83 @@ body.touch-on #btn-pause { display: none; }
     }
   }
 
-  function writeDiag(pad, mapName) {
-    if (!pad) {
-      KS.input.diag = { text: "Controller: none. Press a button on the pad." };
-      return;
+  function safeStr(fn, fallback) {
+    try {
+      var v = fn();
+      return v == null ? fallback : String(v);
+    } catch (e) {
+      return fallback;
     }
-    var axes = pad.axes || [];
-    var parts = [];
-    for (var i = 0; i < axes.length; i++) {
-      var n = +axes[i];
-      if (isNaN(n)) n = 0;
-      parts.push(n.toFixed(2));
-    }
-    var btns = [];
-    var buttons = pad.buttons || [];
-    var count = buttons.length || 0;
+  }
+
+  function heldIndexes(pad) {
+    var found = [];
+    var count = 0;
+    try {
+      if (pad && pad.buttons && typeof pad.buttons.length === "number") count = pad.buttons.length;
+    } catch (e) {}
+    if (!count || count < 0) count = 17;
+    if (count > 24) count = 24;
     for (var b = 0; b < count; b++) {
       var st = buttonAt(pad, b);
-      if (st.pressed || st.value >= 0.5) btns.push(b + ":" + (st.pressed ? "down" : st.value.toFixed(2)));
+      if (st.pressed || st.value >= 0.5) found.push(String(b));
     }
-    var mapping = pad.mapping ? pad.mapping : "(empty)";
+    return found;
+  }
+
+  function writeDiag(pad, mapName) {
+    var api = typeof navigator.getGamepads === "function";
+    var secure = false;
+    try { secure = !!window.isSecureContext; } catch (e) {}
+    KS.input.api = api;
+    KS.input.secure = secure;
+    if (!pad) {
+      var hint = "Controller: none detected — press a button";
+      var sub = "buttons: none · polls " + (KS.input.polls || 0);
+      if (!api) sub = "navigator.getGamepads is missing in this browser.";
+      else if (!secure) sub = "buttons: none · not a secure context. Chrome hides pads on file:// — use the https page.";
+      KS.input.statusMain = hint;
+      KS.input.statusBtns = sub;
+      KS.input.diag = { text: hint + " | " + sub };
+      return;
+    }
+    var id = safeStr(function () { return pad.id; }, "");
+    var mapping = safeStr(function () { return pad.mapping; }, "");
+    var idx = safeStr(function () { return pad.index; }, "?");
+    var mapLabel = mapping === "standard" ? "standard" : (mapping ? mapping : "empty");
+    var axes = [];
+    try { axes = pad.axes || []; } catch (e2) { axes = []; }
+    var parts = [];
+    var alen = 0;
+    try { alen = axes.length || 0; } catch (e3) { alen = 0; }
+    for (var i = 0; i < alen && i < 12; i++) parts.push(axisNumber(axes, i).toFixed(2));
+    var held = heldIndexes(pad);
+    var main = "Controller: " + (id || "Gamepad") + " (" + mapLabel + ") ✓";
+    var buttons = "buttons: " + (held.join(" ") || "none") + " · polls " + (KS.input.polls || 0);
+    KS.input.statusMain = main;
+    KS.input.statusBtns = buttons;
     KS.input.diag = {
-      id: pad.id || "",
-      mapping: mapping,
-      index: pad.index,
+      id: id,
+      mapping: mapping || "(empty)",
+      index: idx,
       mapName: mapName,
-      text: "id=" + (pad.id || "?") + "  map=" + mapping + "  idx=" + pad.index + "  layout=" + mapName +
-        "  axes[" + parts.join(",") + "]  held[" + (btns.join(" ") || "none") + "]"
+      text: "id=" + (id || "?") + "  map=" + (mapping || "(empty)") + "  idx=" + idx + "  layout=" + mapName +
+        "  axes[" + parts.join(",") + "]  held[" + (held.join(" ") || "none") + "]"
     };
+  }
+
+  function paintLive() {
+    var main = document.getElementById("pad-live-main");
+    var btns = document.getElementById("pad-live-btns");
+    var err = document.getElementById("pad-live-err");
+    if (main) main.textContent = KS.input.statusMain || "Controller: none detected — press a button";
+    if (btns) btns.textContent = KS.input.statusBtns || "";
+    if (err) {
+      err.textContent = KS.input.pollError ? ("Input error: " + KS.input.pollError) : "";
+      err.hidden = !KS.input.pollError;
+    }
+    var diag = document.getElementById("pad-diag");
+    if (diag && KS.input.diag) diag.textContent = KS.input.diag.text || "";
   }
 
   function padByIndex(list, idx) {
@@ -1702,7 +1856,11 @@ body.touch-on #btn-pause { display: none; }
 
   KS.input = {
     edge: { confirm: false, cancel: false, pause: false, up: false, down: false, left: false, right: false, wake: false },
-    diag: { text: "Controller: none. Press a button on the pad." },
+    diag: { text: "Controller: none detected — press a button" },
+    statusMain: "Controller: none detected — press a button",
+    statusBtns: "buttons: none",
+    pollError: "",
+    polls: 0,
     joinEdge: false,
     p1: emptyPlayer(),
     p2: null,
@@ -1721,7 +1879,8 @@ body.touch-on #btn-pause { display: none; }
     init: function () {
       window.addEventListener("keydown", function (e) {
         keys[e.code] = true;
-        if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Backspace"].indexOf(e.code) >= 0) {
+        var playing = KS.game && KS.game.screen === "play";
+        if (playing && ["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(e.code) >= 0) {
           e.preventDefault();
         }
       });
@@ -1803,6 +1962,16 @@ body.touch-on #btn-pause { display: none; }
       });
     },
     poll: function (game) {
+      KS.input.pollError = "";
+      try {
+        KS.input.polls = (KS.input.polls || 0) + 1;
+        KS.input._poll(game);
+      } catch (err) {
+        KS.input.pollError = (err && err.message) ? String(err.message) : String(err);
+      }
+      try { paintLive(); } catch (e2) {}
+    },
+    _poll: function (game) {
       var edge = { confirm: false, cancel: false, pause: false, up: false, down: false, left: false, right: false, wake: false };
       var joinEdge = false;
       var list = listPads();
@@ -1919,7 +2088,7 @@ body.touch-on #btn-pause { display: none; }
       var p1pad = padByIndex(list, p1Slot);
       if (p1pad) {
         var s1 = readStick(p1pad);
-        var fire = s1.right.m > 0.35 || trigger(p1pad);
+        var fire = s1.right.m > 0.35 || trigger(p1pad, s1.vals);
         var p1e = edgesByPad[p1pad.index] || {};
         gp = {
           moveX: s1.left.x, moveY: s1.left.y,
@@ -1974,7 +2143,7 @@ body.touch-on #btn-pause { display: none; }
           aimX: s2.right.x,
           aimY: s2.right.y,
           aimMag: s2.right.m,
-          fire: s2.right.m > 0.35 || trigger(p2pad),
+          fire: s2.right.m > 0.35 || trigger(p2pad, s2.vals),
           abilityEdge: !!p2e.LB,
           padIndex: p2pad.index,
           leftEdge: !!p2e.DL,
@@ -5569,19 +5738,49 @@ body.touch-on #btn-pause { display: none; }
   }
 
   var last = 0;
+  var lastStep = 0;
+  function kick(dt) {
+    if (!KS.game || KS.game.holdSim) return;
+    lastStep = performance.now();
+    try { step(KS.game, dt || 0.016); }
+    catch (err) {
+      KS.input.pollError = (err && err.message) ? String(err.message) : String(err);
+      try { KS.input.poll(KS.game); } catch (e2) {}
+    }
+  }
   function frame(now) {
     requestAnimationFrame(frame);
+    lastStep = now;
     var dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
     last = now;
     var game = KS.game;
-    if (!game.holdSim) step(game, dt);
-    else game.intensity = game.intensity || 0.2;
-    KS.voice.update(dt);
-    KS.render.draw(game);
-    KS.ui.sync(game, dt);
-    KS.audio.setIntensity(game.intensity || 0.2);
-    KS.audio.update();
+    if (!game.holdSim) {
+      try { step(game, dt); }
+      catch (err) {
+        KS.input.pollError = (err && err.message) ? String(err.message) : String(err);
+      }
+    } else game.intensity = game.intensity || 0.2;
+    try { KS.voice.update(dt); } catch (e) {}
+    try { KS.render.draw(game); } catch (e2) {}
+    try { KS.ui.sync(game, dt); } catch (e3) {}
+    try {
+      KS.audio.setIntensity(game.intensity || 0.2);
+      KS.audio.update();
+    } catch (e4) {}
   }
+  setInterval(function () {
+    if (!KS.game || KS.game.holdSim) return;
+    if (performance.now() - lastStep < 80) return;
+    kick(0.05);
+    try { KS.ui.sync(KS.game, 0.05); } catch (e) {}
+  }, 50);
+  document.addEventListener("pointerdown", function () { kick(0.016); }, true);
+  document.addEventListener("keydown", function () { kick(0.016); }, true);
+  window.addEventListener("gamepadconnected", function () { kick(0.016); });
+  window.addEventListener("gamepaddisconnected", function () { kick(0.016); });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) kick(0.016);
+  });
 
   KS.game = createGame();
   KS.voice.init();
