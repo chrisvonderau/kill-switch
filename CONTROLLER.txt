@@ -2,7 +2,7 @@ KILL SWITCH
 How to play
 
 Open dist/KillSwitch.html in Chrome or Safari.
-The city stays quiet until you wake the sound: press A, click, or tap the opening prompt.
+The city stays quiet until you wake the sound: press any controller button, or click or tap the opening prompt. A button on the pad counts. If you still hear nothing, click or tap once.
 If a controller press starts the game and you still hear nothing, click or tap the screen once. Some browsers only unlock audio from a click or tap.
 
 The run is one city, area by area. Clear the machines, walk through the gate, spend salvage on Pip, and keep going until you reach the Heart. Beat SYNOD, then step into the ring to throw the kill switch. That unlocks Endless on this machine. Scores stay in local storage.

@@ -303,6 +303,32 @@ input[type="range"] { width: 100%; accent-color: var(--amber); }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin: 12px 0; color: var(--dim); }
 .stats b { color: var(--ink); font-weight: 600; }
 .pip-note { color: var(--cyan); letter-spacing: 0.16em; font-size: 12px; text-transform: uppercase; }
+#pad-toast {
+  position: absolute;
+  z-index: 8;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(720px, 92vw);
+  padding: 6px 12px;
+  pointer-events: none;
+  background: rgba(8, 12, 16, 0.88);
+  border: 1px solid rgba(62, 224, 255, 0.45);
+  color: #d8fbff;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pad-diag {
+  margin-top: 14px;
+  color: #8a8478;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-all;
+}
 
 #touch {
   position: absolute;
@@ -416,6 +442,7 @@ body.touch-on #btn-pause { display: none; }
   </div>
   <div id="subs" hidden aria-live="polite"><span id="sub-who"></span><span id="sub-text"></span></div>
   <div id="banner" hidden><div id="banner-title"></div><small id="banner-sub"></small></div>
+  <div id="pad-toast" hidden></div>
   <div id="touch" hidden>
     <div id="stick-l" class="stick"><div class="knob"></div></div>
     <div id="stick-r" class="stick"><div class="knob"></div></div>
@@ -426,8 +453,8 @@ body.touch-on #btn-pause { display: none; }
   <section class="screen" id="screen-boot">
     <div class="panel narrow" style="text-align:center">
       <div class="kicker">Audio gate</div>
-      <h2 class="wordmark" style="font-size:64px">Press A<span class="b">or click</span></h2>
-      <p class="lede" style="margin:0 auto">The city is quiet until you wake the sound. Controller, click, or tap.</p>
+      <h2 class="wordmark" style="font-size:64px">Press a button<span class="b">or click</span></h2>
+      <p class="lede" style="margin:0 auto">Any controller button, click, or tap wakes the sound. Then use the pad for every menu.</p>
       <button id="btn-boot" data-focus type="button">Start</button>
       <p id="boot-hint" class="blurb"></p>
     </div>
@@ -506,6 +533,7 @@ body.touch-on #btn-pause { display: none; }
         <button id="btn-cal" data-focus type="button">Calibrate sticks</button>
         <button id="btn-settings-back" data-focus data-back type="button">Back</button>
       </div>
+      <p id="pad-diag" class="pad-diag">Controller: none. Press a button on the pad.</p>
     </div>
   </section>
 
@@ -1503,10 +1531,26 @@ body.touch-on #btn-pause { display: none; }
     return { x: (x / m) * k, y: (y / m) * k, m: k };
   }
 
+  var STD_AX = { lx: 0, ly: 1, rx: 2, ry: 3, lxS: 1, lyS: 1, rxS: 1, ryS: 1 };
+  var announcedKey = "";
+
+  function buttonAt(pad, idx) {
+    var buttons = pad && pad.buttons;
+    var b = null;
+    if (buttons) {
+      b = buttons[idx];
+      if (!b && typeof buttons.item === "function") {
+        try { b = buttons.item(idx); } catch (e) {}
+      }
+    }
+    if (!b) return { pressed: false, value: 0 };
+    var value = typeof b.value === "number" ? b.value : (b.pressed ? 1 : 0);
+    if (isNaN(value)) value = 0;
+    return { pressed: !!b.pressed || value >= 0.5, value: value };
+  }
+
   function btnPressed(pad, idx) {
-    if (!pad || !pad.buttons || !pad.buttons[idx]) return false;
-    var b = pad.buttons[idx];
-    return !!(b.pressed || b.value > 0.45);
+    return buttonAt(pad, idx).pressed;
   }
 
   function rising(pad, idx) {
@@ -1517,8 +1561,21 @@ body.touch-on #btn-pause { display: none; }
     return now && !was;
   }
 
+  function axesFor(pad) {
+    if (pad && pad.mapping === "standard") return STD_AX;
+    if ((KS.settings.stickLayout || "standard") === "standard") return STD_AX;
+    return KS.padMap();
+  }
+
+  function faceFor(pad) {
+    var standard = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, DU: 12, DD: 13, DL: 14, DR: 15 };
+    if (pad && pad.mapping === "standard") return standard;
+    if ((KS.settings.buttonLayout || "standard") === "standard") return standard;
+    return KS.btnMap();
+  }
+
   function readStick(pad) {
-    var map = KS.padMap();
+    var map = axesFor(pad);
     var axes = pad.axes || [];
     function ax(i, s) {
       var v = axes[i];
@@ -1530,29 +1587,76 @@ body.touch-on #btn-pause { display: none; }
     return { left: left, right: right, map: map };
   }
 
-  function trigger(pad, map) {
-    var bm = KS.btnMap();
-    if (btnPressed(pad, bm.RT)) return true;
-    var used = {};
-    used[map.lx] = 1; used[map.ly] = 1; used[map.rx] = 1; used[map.ry] = 1;
-    var axes = pad.axes || [];
-    for (var i = 0; i < axes.length; i++) {
-      if (used[i]) continue;
-      if (typeof axes[i] === "number" && axes[i] > 0.55) return true;
-    }
-    return false;
+  function trigger(pad) {
+    var bm = faceFor(pad);
+    return buttonAt(pad, bm.RT).value >= 0.55;
   }
 
-  function connected() {
+  function listPads() {
     var list = [];
-    var pads = [];
+    var raw = null;
     try {
-      if (navigator.getGamepads) pads = navigator.getGamepads() || [];
+      if (navigator.getGamepads) raw = navigator.getGamepads();
     } catch (e) {
-      pads = [];
+      raw = null;
     }
-    for (var i = 0; i < pads.length; i++) if (pads[i] && pads[i].connected) list.push(pads[i]);
+    if (!raw) return list;
+    for (var i = 0; i < raw.length; i++) {
+      var p = raw[i];
+      if (!p || p.connected === false) continue;
+      list.push(p);
+    }
     return list;
+  }
+
+  function preferPad(list) {
+    var any = null;
+    var std = null;
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (!any) any = p;
+      if (p.mapping === "standard" && !std) std = p;
+    }
+    return std || any;
+  }
+
+  function noteConnection(pad) {
+    var key = pad ? ((pad.index == null ? "?" : pad.index) + "|" + (pad.id || "")) : "";
+    if (key === announcedKey) return;
+    announcedKey = key;
+    if (pad && KS.ui && typeof KS.ui.toast === "function") {
+      KS.ui.toast("Controller: " + (pad.id || "Gamepad") + " connected");
+    }
+  }
+
+  function writeDiag(pad, mapName) {
+    if (!pad) {
+      KS.input.diag = { text: "Controller: none. Press a button on the pad." };
+      return;
+    }
+    var axes = pad.axes || [];
+    var parts = [];
+    for (var i = 0; i < axes.length; i++) {
+      var n = +axes[i];
+      if (isNaN(n)) n = 0;
+      parts.push(n.toFixed(2));
+    }
+    var btns = [];
+    var buttons = pad.buttons || [];
+    var count = buttons.length || 0;
+    for (var b = 0; b < count; b++) {
+      var st = buttonAt(pad, b);
+      if (st.pressed || st.value >= 0.5) btns.push(b + ":" + (st.pressed ? "down" : st.value.toFixed(2)));
+    }
+    var mapping = pad.mapping ? pad.mapping : "(empty)";
+    KS.input.diag = {
+      id: pad.id || "",
+      mapping: mapping,
+      index: pad.index,
+      mapName: mapName,
+      text: "id=" + (pad.id || "?") + "  map=" + mapping + "  idx=" + pad.index + "  layout=" + mapName +
+        "  axes[" + parts.join(",") + "]  held[" + (btns.join(" ") || "none") + "]"
+    };
   }
 
   function padByIndex(list, idx) {
@@ -1597,7 +1701,8 @@ body.touch-on #btn-pause { display: none; }
   }
 
   KS.input = {
-    edge: { confirm: false, cancel: false, pause: false, up: false, down: false, left: false, right: false },
+    edge: { confirm: false, cancel: false, pause: false, up: false, down: false, left: false, right: false, wake: false },
+    diag: { text: "Controller: none. Press a button on the pad." },
     joinEdge: false,
     p1: emptyPlayer(),
     p2: null,
@@ -1605,7 +1710,7 @@ body.touch-on #btn-pause { display: none; }
     cal: function () { return cal; },
     rumbleIndex: function (index, ms, weak, strong) {
       if (index == null) return;
-      var list = connected();
+      var list = listPads();
       rumblePad(padByIndex(list, index), ms, weak, strong);
     },
     rumblePad: rumblePad,
@@ -1680,6 +1785,9 @@ body.touch-on #btn-pause { display: none; }
         el.addEventListener("pointerup", clear);
         el.addEventListener("pointercancel", clear);
       }
+      window.addEventListener("gamepadconnected", function () {});
+      window.addEventListener("gamepaddisconnected", function () { announcedKey = ""; });
+      try { window.focus(); } catch (e) {}
       bindStick("stick-l", "L");
       bindStick("stick-r", "R");
       var ab = document.getElementById("touch-ability");
@@ -1695,11 +1803,12 @@ body.touch-on #btn-pause { display: none; }
       });
     },
     poll: function (game) {
-      var edge = { confirm: false, cancel: false, pause: false, up: false, down: false, left: false, right: false };
+      var edge = { confirm: false, cancel: false, pause: false, up: false, down: false, left: false, right: false, wake: false };
       var joinEdge = false;
-      var list = connected();
-      var bm = KS.btnMap();
+      var list = listPads();
+      noteConnection(preferPad(list));
       var playing = game && game.screen === "play";
+      var paused = game && game.screen === "pause";
 
       if (keys.Enter || keys.Space) {
         if (!keys._enterHeld && keys.Enter) edge.confirm = true;
@@ -1737,30 +1846,33 @@ body.touch-on #btn-pause { display: none; }
 
       for (var i = 0; i < list.length; i++) {
         var pad = list[i];
-        var pe = {
-          A: rising(pad, bm.A),
-          B: rising(pad, bm.B),
-          START: rising(pad, bm.START),
-          LB: rising(pad, bm.LB),
-          DU: rising(pad, bm.DU),
-          DD: rising(pad, bm.DD),
-          DL: rising(pad, bm.DL),
-          DR: rising(pad, bm.DR)
-        };
+        var bm = faceFor(pad);
+        var names = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "BACK", "START", "DU", "DD", "DL", "DR"];
+        var pe = {};
+        var any = false;
+        for (var n = 0; n < names.length; n++) {
+          pe[names[n]] = rising(pad, bm[names[n]]);
+          if (pe[names[n]]) any = true;
+        }
         edgesByPad[pad.index] = pe;
         var stickPeek = readStick(pad);
-        if (p1Slot == null && (pe.A || pe.START || pe.LB || btnPressed(pad, bm.A) || stickPeek.left.m > 0.45 || stickPeek.right.m > 0.45)) {
+        var nudged = stickPeek.left.m > 0.35 || stickPeek.right.m > 0.35;
+        if (p1Slot == null && (any || nudged || btnPressed(pad, bm.A) || btnPressed(pad, bm.START))) {
           p1Slot = pad.index;
         }
         if (pad.index === p1Slot) {
+          if (any) edge.wake = true;
           if (pe.A) edge.confirm = true;
           if (pe.B) edge.cancel = true;
-          if (pe.START) edge.pause = true;
+          if (pe.START) {
+            if (playing || paused) edge.pause = true;
+            else edge.confirm = true;
+          }
           if (pe.DU) edge.up = true;
           if (pe.DD) edge.down = true;
           if (pe.DL) edge.left = true;
           if (pe.DR) edge.right = true;
-          var st = readStick(pad);
+          var st = stickPeek;
           var now = performance.now();
           if (st.left.y < -0.55) {
             if (now > navY) { edge.up = true; navY = now + 220; }
@@ -1772,7 +1884,7 @@ body.touch-on #btn-pause { display: none; }
           } else if (st.left.x > 0.55) {
             if (now > navX) { edge.right = true; navX = now + 220; }
           } else if (Math.abs(st.left.x) < 0.4) navX = 0;
-        } else if (p2Slot == null && (pe.START || (pe.A && game && (game.screen === "char" || game.screen === "play" || game.screen === "title" || game.screen === "boot")))) {
+        } else if (p2Slot == null && (pe.START || (pe.A && game && (game.screen === "char" || game.screen === "play" || game.screen === "title")))) {
           if (pad.index !== p1Slot) {
             p2Slot = pad.index;
             joinEdge = true;
@@ -1807,7 +1919,7 @@ body.touch-on #btn-pause { display: none; }
       var p1pad = padByIndex(list, p1Slot);
       if (p1pad) {
         var s1 = readStick(p1pad);
-        var fire = s1.right.m > 0.38 || trigger(p1pad, s1.map);
+        var fire = s1.right.m > 0.35 || trigger(p1pad);
         var p1e = edgesByPad[p1pad.index] || {};
         gp = {
           moveX: s1.left.x, moveY: s1.left.y,
@@ -1862,7 +1974,7 @@ body.touch-on #btn-pause { display: none; }
           aimX: s2.right.x,
           aimY: s2.right.y,
           aimMag: s2.right.m,
-          fire: s2.right.m > 0.38 || trigger(p2pad, s2.map),
+          fire: s2.right.m > 0.35 || trigger(p2pad),
           abilityEdge: !!p2e.LB,
           padIndex: p2pad.index,
           leftEdge: !!p2e.DL,
@@ -1880,6 +1992,14 @@ body.touch-on #btn-pause { display: none; }
 
       if (keyUp || keyDown || keyLeft || keyRight) { /* menu keys already edged */ }
 
+      var shown = p1pad || preferPad(list);
+      var layoutName = "standard";
+      if (shown) {
+        var axm = axesFor(shown);
+        if (axm === STD_AX && (KS.settings.stickLayout || "standard") !== "standard") layoutName = "standard-forced";
+        else layoutName = axm === STD_AX ? "standard" : (KS.settings.stickLayout || "custom");
+      }
+      writeDiag(shown, layoutName);
       KS.input.edge = edge;
       KS.input.joinEdge = joinEdge;
       KS.input.p1 = merged;
@@ -4380,6 +4500,7 @@ body.touch-on #btn-pause { display: none; }
 
   var backTo = "title";
   var bannerT = 0;
+  var toastT = 0;
 
   function $(id) { return document.getElementById(id); }
 
@@ -4788,6 +4909,13 @@ body.touch-on #btn-pause { display: none; }
     },
     show: show,
     menu: menu,
+    toast: function (msg) {
+      var el = $("pad-toast");
+      if (!el) return;
+      el.textContent = msg || "";
+      el.hidden = !msg;
+      toastT = msg ? 3.2 : 0;
+    },
     banner: function (title, sub) {
       $("banner-title").textContent = title || "";
       $("banner-sub").textContent = sub || "";
@@ -4799,6 +4927,15 @@ body.touch-on #btn-pause { display: none; }
         bannerT -= dt;
         if (bannerT <= 0) $("banner").hidden = true;
       }
+      if (toastT > 0) {
+        toastT -= dt;
+        if (toastT <= 0) {
+          var toast = $("pad-toast");
+          if (toast) toast.hidden = true;
+        }
+      }
+      var diag = $("pad-diag");
+      if (diag && KS.input && KS.input.diag) diag.textContent = KS.input.diag.text || "";
       touchLayer();
       document.body.classList.toggle("hurt", game.hurt > 0);
       if (game.screen !== "play") {
@@ -5290,7 +5427,7 @@ body.touch-on #btn-pause { display: none; }
     var edge = KS.input.edge;
     if (game.screen === "boot") {
       attract(game, dt);
-      if (edge.confirm || edge.pause) {
+      if (edge.wake || edge.confirm || edge.pause) {
         KS.audio.unlock();
         KS.voice.say("pip", KS.pick(KS.lines.boot), 1);
         KS.ui.show("title");
