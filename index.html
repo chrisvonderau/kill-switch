@@ -748,7 +748,8 @@ body.touch-on #btn-pause { display: none; }
     return {
       music: 0.72,
       sfx: 0.86,
-      voice: 0.92,
+      voice: 0,
+      voiceOffV1: false,
       rumble: true,
       shake: shake,
       quality: quality,
@@ -765,6 +766,8 @@ body.touch-on #btn-pause { display: none; }
   KS.settings = Object.assign(defaultSettings(), saved);
   if (["low", "med", "high"].indexOf(KS.settings.quality) < 0) KS.settings.quality = "high";
   if (["easy", "normal", "hard"].indexOf(KS.settings.difficulty) < 0) KS.settings.difficulty = "normal";
+  // Captions-first (Dec 2026): voice defaults off; one-time migration for existing saves.
+  if (!KS.settings.voiceOffV1) { KS.settings.voice = 0; KS.settings.voiceOffV1 = true; }
 
   KS.saveSettings = function () {
     KS.storage.set(KS.keys.settings, KS.settings);
